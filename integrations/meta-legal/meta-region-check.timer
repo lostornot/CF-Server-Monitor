@@ -1,0 +1,9 @@
+[Unit]
+Description=Check VPS Meta region every six hours
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=meta-region-check.service
+[Install]
+WantedBy=timers.target
