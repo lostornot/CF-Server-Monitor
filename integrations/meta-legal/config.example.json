@@ -1,0 +1,5 @@
+{
+  "endpoint": "https://your-meta-legal-worker.your-subdomain.workers.dev",
+  "local_name": "collector-node",
+  "aliases": {"display-name": "ssh-alias"}
+}
