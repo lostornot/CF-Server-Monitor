@@ -40,3 +40,6 @@ Thumbs.db
 # Cloudflare Workers
 .wrangler/
 dist/
+
+# Generated during deployment
+/wrangler.production.json

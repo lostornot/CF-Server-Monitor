@@ -345,9 +345,24 @@ async function fetchWithCache(rawUrl, contentType, workerCacheUrl, workerCacheTt
     }
   }
 
-  const originResponse = await fetch(rawUrl, {
-    headers: { 'User-Agent': 'CFSM-Theme-Proxy' }
-  });
+  const headersForOrigin = { 'User-Agent': 'CFSM-Theme-Proxy' };
+  const url = new URL(rawUrl);
+  const [, owner, repo, ref, ...path] = url.pathname.split('/');
+  let originResponse;
+  try {
+    originResponse = await fetch(rawUrl, { headers: headersForOrigin });
+  } catch (error) {
+    if (!isCommitRef(ref)) throw error;
+  }
+
+  // Only retry immutable content at the same GitHub commit.
+  if (isCommitRef(ref) && (!originResponse || originResponse.status >= 500)) {
+    await originResponse?.body?.cancel();
+    const fallback = `https://api.github.com/repos/${owner}/${repo}/contents/${path.join('/')}?ref=${ref}`;
+    originResponse = await fetch(fallback, {
+      headers: { ...headersForOrigin, Accept: 'application/vnd.github.raw+json' }
+    }).catch(() => new Response(null, { status: 503 }));
+  }
 
   if (!originResponse.ok) {
     return new Response('Theme file not found', {
