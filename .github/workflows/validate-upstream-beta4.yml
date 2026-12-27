@@ -1,0 +1,20 @@
+name: Validate merged upstream Beta4
+on:
+  push:
+    branches: [sync/validate-beta4-20261227]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:all
+      - run: npm run build:frontend
