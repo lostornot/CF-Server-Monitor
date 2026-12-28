@@ -1,3 +1,4 @@
+import { handleDailyTraffic } from './handlers/dailyTraffic.js';
 import { initDatabase, weeklyCleanup, getMetricsHistory, clearHistory } from './database/schema.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
@@ -408,6 +409,10 @@ export default {
       }},
       { method: 'GET', path: '/api/ws', handler: async () => handleWebSocketUpgrade(request, env) },
 
+      { method: 'GET', path: '/api/traffic/daily', handler: async () => {
+        await ensureSiteSettings();
+        return handleDailyTraffic(request, env, sys);
+      }},
       { method: 'GET', path: '/api/history/all', handler: async () => {
         await ensureSiteSettings();
         const id = url.searchParams.get('id');

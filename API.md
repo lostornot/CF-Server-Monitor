@@ -2314,3 +2314,7 @@ curl -X POST https://status.example.com/admin/api \
 ***
 
 > 文档同步：与源码 `src/index.js`、`src/middleware/auth.js`、`src/handlers/{admin,dashboard,frontend,theme,update}.js`、`src/durable/MetricsBroadcaster.js`、`src/utils/{settings,errors,cors,csp,cache,metrics,common,serverBilling,version,latestReportCache,agentConfig,autoDiscovery}.js`、`src/database/{schema,updateDatabase}.js` 一一对应；后续修改任一文件时，请同步更新本文件。
+
+### GET /api/traffic/daily
+
+面板流量摘要，沿用 /api/servers 的可见节点及 show_tf 开关。返回 dates（台湾时间含今天的最近七个自然日）、asOf（毫秒）及 values（服务器 ID 对应按日期排列的数组）。每项 down、up 为实际收发字节数，按日界前最近五分钟内的累计值与当日最后一笔差分，起点缺失时使用当日首笔。partial 为采样未覆盖完整时段，无法计算为 null。账期用量与配额另取 /api/servers。本接口不提供原始历史数据。
