@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
-import { dailyTraffic,delta } from '../src/handlers/dailyTraffic.js';
+import { archiveTraffic,dailyTraffic,delta } from '../src/handlers/dailyTraffic.js';
 import { buildHistoryId } from '../src/database/indexOptimization.js';
 
 test('Counter rollback, reboot and billing reset',()=>{
@@ -22,9 +22,21 @@ test('D1 UTC+8 date boundaries, rollover, new node, empty days and partition reu
  }
  const x=await dailyTraffic(db,[{id:'a',history_partition_id:1},{id:'b',history_partition_id:1}],midnight+1442*60000);
  assert.equal(x.dates.at(-1),'2026-12-28');
- assert.deepEqual(x.values.a[5],{down:45,up:90,partial:false});
- assert.deepEqual(x.values.a[6],{down:10,up:20,partial:false});
+ assert.deepEqual(x.values.a[5],{down:45,up:90,cycle:{rx:0,tx:0},partial:false});
+ assert.deepEqual(x.values.a[6],{down:10,up:20,cycle:{rx:0,tx:0},partial:false});
  assert.equal(x.values.a[4].partial,true);
+ await db.prepare('CREATE TABLE servers (id TEXT PRIMARY KEY, history_partition_id INTEGER)').run();
+ await db.prepare("INSERT INTO servers VALUES ('a',1)").run();
+ const now=midnight+1442*60000;
+ await archiveTraffic(db,now);
+ await archiveTraffic(db,now);
+ for(const table of ['metrics_history','metrics_history_old']) await db.prepare('DELETE FROM '+table).run();
+ const history=await dailyTraffic(db,[{id:'a',history_partition_id:1}],now,30);
+ assert.equal(history.dates.length,30);
+ assert.deepEqual(history.values.a[28],x.values.a[5]);
+ assert.equal(history.values.a[29],null);
+ await archiveTraffic(db,now+30*86400000);
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM traffic_days').first()).n,0);
  assert.equal(x.values.a[3],null);
  assert.ok(x.values.b.every(v=>v===null));
 });

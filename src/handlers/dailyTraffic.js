@@ -26,19 +26,29 @@ export function delta(a,b) {
   return null;
 }
 
-export async function dailyTraffic(db, servers, now=Date.now()) {
+export async function dailyTraffic(db, servers, now=Date.now(), count=7) {
   const midnight = Math.floor((now+OFFSET)/DAY)*DAY-OFFSET;
-  const days = Array.from({length:7},(_,i)=>midnight+(i-6)*DAY);
-  const values = {};
+  const days = Array.from({length:count},(_,i)=>midnight+(i-count+1)*DAY);
+  const dates=days.map(ts=>new Date(ts+OFFSET).toISOString().slice(0,10));
+  const values=Object.fromEntries(servers.map(s=>[s.id,Array(count).fill(null)]));
+  if (!servers.length) return {dates,values,asOf:now};
+  if (await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='traffic_days'").first()) {
+    const {results}=await db.prepare(`SELECT server_id,day,point FROM traffic_days
+      WHERE day>=? AND day<? AND server_id IN (SELECT value FROM json_each(?))`)
+      .bind(dates[0],dates.at(-1),JSON.stringify(servers.map(s=>s.id))).all();
+    for (const r of results) values[r.server_id][dates.indexOf(r.day)]=JSON.parse(r.point);
+  }
   const tables=['metrics_history'];
   if (await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history_old'").first()) {
     tables.push('metrics_history_old');
   }
   const windows = servers.filter(s=>s.history_partition_id>0).flatMap(s=>
     days.map((start,i)=>{
+      // Older samples have already rotated out. Never replace a saved full day with a fragment.
+      if (start<midnight-14*DAY || values[s.id][i]) return null;
       const {startId,endId}=getHistoryIdRange(s.history_partition_id,start-TOLERANCE,start+DAY);
       return [startId,endId,s.id,i,getHistoryIdRange(s.history_partition_id,start).startId];
-    }));
+    }).filter(Boolean));
   for (let offset=0;offset<windows.length;offset+=140) {
     const part=windows.slice(offset,offset+140);
     const sql=tables.map(table=>`SELECT w.key AS idx,COALESCE(${edge(table,'DESC',0,4)},${edge(table,'ASC',4,1)}) AS firstRow,
@@ -53,16 +63,44 @@ export async function dailyTraffic(db, servers, now=Date.now()) {
       const start=days[i], end=Math.min(now,start+DAY);
       const first=rows[0], last=rows.at(-1);
       const usage=delta(first,last);
-      const series=values[id]??=Array(7).fill(null);
-      if (usage && last[0]>=start) series[i]={...usage,partial:first[0]>start+TOLERANCE || last[0]<end-TOLERANCE};
+      if (!last || last[0]<start) return;
+      const cycle=[last[3],last[4]].every(Number.isFinite) ? {rx:last[3],tx:last[4]} : null;
+      if (usage || cycle) values[id][i]={
+        ...(usage || {down:null,up:null}),cycle,
+        partial:!usage || first[0]>start+TOLERANCE || last[0]<end-TOLERANCE
+      };
     });
   }
-  return {dates:days.map(ts=>new Date(ts+OFFSET).toISOString().slice(0,10)),values,asOf:now};
+  return {dates,values,asOf:now};
+}
+
+// Run independently of dashboard visits. Only archive completed UTC+8 days.
+export async function archiveTraffic(db,now=Date.now()) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS traffic_days (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    day TEXT NOT NULL, point TEXT NOT NULL, PRIMARY KEY (server_id,day)
+  )`).run();
+  const {results:servers}=await db.prepare('SELECT id,history_partition_id FROM servers').all();
+  const {dates,values}=await dailyTraffic(db,servers,now,30);
+  const rows=[];
+  for (const [id,series] of Object.entries(values)) {
+    series.slice(0,-1).forEach((point,i)=>{
+      if (point) rows.push([id,dates[i],point]);
+    });
+  }
+  const batch=[db.prepare('DELETE FROM traffic_days WHERE day<?').bind(dates[0])];
+  for(let i=0;i<rows.length;i+=100) {
+    batch.push(db.prepare(`INSERT OR IGNORE INTO traffic_days(server_id,day,point)
+      SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]')
+      FROM json_each(?)`).bind(JSON.stringify(rows.slice(i,i+100))));
+  }
+  await db.batch(batch);
 }
 
 export async function handleDailyTraffic(request,env,sys) {
   const privateAccess=await checkAuth(request,env,sys) || hasAppPasswordAccess(request,sys);
   if (sys.is_public!=='true' && !privateAccess) return simpleAuthResponse();
   const servers=sys.show_tf==='true' ? await getAllServers(env.DB,privateAccess) : [];
-  return createSuccessResponse(await dailyTraffic(env.DB,servers),{'Cache-Control':'private, no-store'});
+  const count=new URL(request.url).searchParams.get('days')==='30'?30:7;
+  return createSuccessResponse(await dailyTraffic(env.DB,servers,Date.now(),count),{'Cache-Control':'private, no-store'});
 }

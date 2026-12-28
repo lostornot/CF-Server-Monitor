@@ -1,4 +1,4 @@
-import { handleDailyTraffic } from './handlers/dailyTraffic.js';
+import { archiveTraffic, handleDailyTraffic } from './handlers/dailyTraffic.js';
 import { initDatabase, weeklyCleanup, getMetricsHistory, clearHistory } from './database/schema.js';
 import { checkOfflineNodes, checkExpiringServers, checkResourceAlerts } from './services/notification.js';
 import { updateDatabase } from './database/updateDatabase.js';
@@ -504,6 +504,7 @@ export default {
         await weeklyCleanup(env.DB);
         debug('[Cron] 每周数据清理任务完成');
       }
+      ctx.waitUntil(archiveTraffic(env.DB).catch(error=>console.error('[Traffic archive]',error.message)));
       debug('[Cron] 检查是否到达服务器到期检测时间');
       await checkExpiringServers(env.DB, { scheduled: true, now: now.getTime() });
     }else if(env.DEBUG == 1){
